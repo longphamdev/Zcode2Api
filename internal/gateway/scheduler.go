@@ -69,7 +69,7 @@ func (s *Server) claimDueAccounts() {
 	}
 	now := time.Now().Unix()
 	for _, a := range accs {
-		if a.Status != "" {
+		if !giftSchedulable(a.Status) {
 			continue
 		}
 		// A campaign already won needs no polling until its window closes.
@@ -126,7 +126,7 @@ func (s *Server) warmDueAccounts() {
 	}
 	today := time.Now().Format("2006-01-02")
 	for _, a := range accs {
-		if a.Status != "" { // expired/revoked/hidden — skip
+		if !giftSchedulable(a.Status) {
 			continue
 		}
 		// per-account date stored in settings: warm_last_<id>
@@ -153,6 +153,17 @@ func (s *Server) quotaMonitorLoop() {
 			log.Printf("[quota-monitor] checked=%d expired=%d", checked, dropped)
 		}
 	}
+}
+
+// giftSchedulable is the one status gate the claim tick and the daily warm
+// share. "expired" only records that the last billing snapshot was an empty
+// grant — the plan lapsed, which is exactly the Account the next daily gift
+// is for — so both loops keep working it. "revoked" is a dead credential
+// (HTTP 401) and every other mark (e.g. "disabled") is an operator or
+// monitor decision the loops keep honouring. Chat serving is unaffected:
+// accountEligibility still benches every non-empty status.
+func giftSchedulable(status string) bool {
+	return status == "" || status == "expired"
 }
 
 // claimHoldKey is the settings key holding an Account's claim horizon.
