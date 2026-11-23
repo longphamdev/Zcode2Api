@@ -20,9 +20,11 @@ var (
 	OriginBaseURL  = "https://zcode.z.ai"
 	ClientVersion  = "3.16.3" // messages fingerprint (verified 200)
 	// BillingClientVersion — the billing family (balance/preview/claim +
-	// activation events) identifies as the current desktop, 3.11.2; the
-	// platform gates plan offers by client version (empirically proven split).
-	BillingClientVersion = "3.17.1"
+	// activation events) identifies as the current desktop; the platform
+	// gates plan offers by client version (empirically proven split).
+	// 4.0.0 is the reference client's current identity
+	// (zcode-api src/config/loader.ts DEFAULT_APP_VERSION).
+	BillingClientVersion = "4.0.0"
 	DefaultModelID       = "GLM-5.3"
 	// 23mac.har (ZCode 3.16.3 Darwin x64) — billing + chat identity.
 	ClientPlatform   = "darwin-x64"

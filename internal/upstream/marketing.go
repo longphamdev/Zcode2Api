@@ -21,6 +21,7 @@ package upstream
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -159,9 +160,12 @@ func parseMarketingDeliveries(deliveries []marketingDelivery) []offeredPlan {
 // marketingPlans fetches the banner face. A failure yields an empty list and
 // never blocks enumeration: the billing face stays authoritative when both are
 // alive, so a marketing outage must not turn a working preview into "no plans".
-func (c *Client) marketingPlans(ctx context.Context, jwt, mid string) []offeredPlan {
+// The second return is the face's state for diagnostics: "offered",
+// "ok-empty", or a failure descriptor ("HTTP 429", "code N", the transport
+// error) so a dead banner is not silently identical to an empty one.
+func (c *Client) marketingPlans(ctx context.Context, jwt, mid string) ([]offeredPlan, string) {
 	if strings.TrimSpace(mid) == "" {
-		return nil // marketing/touch requires a device id
+		return nil, "skipped: no device mid" // marketing/touch requires one
 	}
 	// The reference builds a fresh client each poll, so the wire value is 0
 	// every time. A process-global counter that only grows would ask for a
@@ -170,17 +174,15 @@ func (c *Client) marketingPlans(ctx context.Context, jwt, mid string) []offeredP
 	// The marketing plane is locale-targeted: a campaign distributed to the
 	// zh-CN audience is not returned to an en-US caller, and the failure is a
 	// 200 with empty deliveries — indistinguishable from "no campaign".
-	headers := http.Header{}
-	headers.Set("X-Device-Mid", mid)
+	headers := billingHeaders(jwt, mid, config.BillingClientVersion)
 	headers.Set("X-Client-Language", "zh-CN")
-	headers.Set("X-ZCode-App-Version", config.BillingClientVersion)
-	if jwt != "" {
-		headers.Set("Authorization", "Bearer "+jwt)
-	}
 
-	status, raw, err := c.getJSON(ctx, http.MethodGet, u, jwt, mid, nil, headers)
-	if err != nil || status < 200 || status >= 300 {
-		return nil
+	status, raw, err := c.getJSON(ctx, http.MethodGet, u, mid, nil, headers)
+	switch {
+	case err != nil:
+		return nil, err.Error()
+	case status < 200 || status >= 300:
+		return nil, fmt.Sprintf("HTTP %d", status)
 	}
 	var wrap struct {
 		Code int `json:"code"`
@@ -188,8 +190,15 @@ func (c *Client) marketingPlans(ctx context.Context, jwt, mid string) []offeredP
 			Deliveries []marketingDelivery `json:"deliveries"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(raw, &wrap) != nil || wrap.Code != 0 {
-		return nil
+	if err := json.Unmarshal(raw, &wrap); err != nil {
+		return nil, "unparseable body"
 	}
-	return parseMarketingDeliveries(wrap.Data.Deliveries)
+	if wrap.Code != 0 {
+		return nil, fmt.Sprintf("code %d", wrap.Code)
+	}
+	plans := parseMarketingDeliveries(wrap.Data.Deliveries)
+	if len(plans) == 0 {
+		return nil, "ok-empty"
+	}
+	return plans, "offered"
 }

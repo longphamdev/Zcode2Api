@@ -258,6 +258,24 @@ func billingHeaders(jwt, mid, appVer string) http.Header {
 	return h
 }
 
+// previewHeaders — the billing/preview GET carries ONLY these headers,
+// mirroring the reference client's getManualClaimPlanPreviews (plus the
+// campaign-gated X-Device-Mid its file header documents). The full billing
+// identity bundle is answered with HTTP 429 (measured 2026-11-23: preview
+// throttled with the bundle on every tick, 200 with just these). User-Agent
+// is set blank so Go's transport sends none at all.
+func previewHeaders(jwt, mid string) http.Header {
+	h := http.Header{}
+	if jwt != "" {
+		h.Set("Authorization", "Bearer "+jwt)
+	}
+	if mid != "" {
+		h.Set("X-Device-Mid", mid)
+	}
+	h.Set("User-Agent", "")
+	return h
+}
+
 // Billing fetches the account's plan/quota snapshot (billing rides the
 // round-robin pool proxy when configured, direct otherwise).
 func (c *Client) Billing(jwt, mid string) (store.Quota, error) {

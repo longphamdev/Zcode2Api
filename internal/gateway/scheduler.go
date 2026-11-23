@@ -12,6 +12,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -79,13 +80,42 @@ func (s *Server) claimDueAccounts() {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		claimed, problems, hold := s.up.ClaimOfferedPlansWithHold(ctx, a.JWT, a.DeviceMid)
+		rep := s.up.ClaimPass(ctx, a.JWT, a.DeviceMid)
 		cancel()
-		s.armClaimHold(a.ID, hold)
-		if claimed != "" || (problems != "" && !strings.HasPrefix(problems, "already have:")) {
-			log.Printf("[claim-tick] %s claimed=%q problems=%q hold=%d", maskJWT(a.JWT), claimed, problems, hold)
+		s.armClaimHold(a.ID, rep.Hold)
+		switch {
+		case !rep.Offered:
+			// Nothing offered — a quiet tick, but not a silent one: one
+			// line per account per UTC day carries both faces' states so a
+			// dead banner (e.g. HTTP 429) is not mistaken for an empty
+			// campaign, and a throttled preview stops spamming every pass.
+			logNoOfferOnce(a.ID, a.JWT, rep.Preview, rep.Banner)
+		case rep.Claimed != "" || (rep.Problems != "" && !strings.HasPrefix(rep.Problems, "already have:")):
+			log.Printf("[claim-tick] %s claimed=%q problems=%q hold=%d", maskJWT(a.JWT), rep.Claimed, rep.Problems, rep.Hold)
 		}
 	}
+}
+
+// noOfferLogged dedups the no-offer line: account id → the UTC day it last
+// emitted. In-memory by design — a restart simply lets the line print once
+// more. (Package-level, not a Server field, because Server's struct lives
+// in pool.go.)
+var noOfferLogged = struct {
+	mu  sync.Mutex
+	day map[int64]string
+}{day: map[int64]string{}}
+
+// logNoOfferOnce emits the once-per-account-per-UTC-day line for a pass that
+// offered nothing: which face answered empty and which failed.
+func logNoOfferOnce(id int64, jwt, preview, banner string) {
+	today := time.Now().UTC().Format("2006-01-02")
+	noOfferLogged.mu.Lock()
+	defer noOfferLogged.mu.Unlock()
+	if noOfferLogged.day[id] == today {
+		return
+	}
+	noOfferLogged.day[id] = today
+	log.Printf("[claim-tick] %s no offer (preview: %s, banner: %s)", maskJWT(jwt), preview, banner)
 }
 
 // warmDueAccounts warms every account whose last warm date is not today.

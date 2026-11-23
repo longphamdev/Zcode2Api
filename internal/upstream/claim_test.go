@@ -1016,6 +1016,155 @@ func TestPartialFailureClearsTheHold(t *testing.T) {
 	}
 }
 
+// TestClaimPreviewSendsOnlyTheTwoHeaders — the 2026-11 throttle fix.
+//
+// Measured 2026-11-23: with the full billing header bundle the preview
+// answered HTTP 429 for 2 of 3 accounts on every 5-minute tick; the same
+// request carrying only Authorization + X-Device-Mid answered 200 — the
+// shape the reference client (zcode-api src/claim/client.ts
+// getManualClaimPlanPreviews) sends. The header map must stay exactly that
+// pair; any extra member of the identity bundle re-opens the throttle.
+//
+// Accept-Encoding: gzip is allowed through: Go's transport adds it on the
+// wire independently of the header map (as does the reference's fetch
+// stack); it is not part of the identity bundle the Origin keys on.
+func TestClaimPreviewSendsOnlyTheTwoHeaders(t *testing.T) {
+	c, stub := newStub(t, func(path string, _ map[string]any) (int, string) {
+		switch {
+		case strings.HasSuffix(path, "/billing/preview"):
+			return 200, `{"code":0}`
+		case strings.HasSuffix(path, "/marketing/touch"):
+			return 200, `{"code":0,"data":{"deliveries":[]}}`
+		}
+		return 0, ""
+	})
+
+	_, _ = c.ClaimOfferedPlans(context.Background(), "jwt.test", "mid-test")
+
+	previews := stub.callsTo("/billing/preview")
+	if len(previews) != 1 {
+		t.Fatalf("preview called %d times, want 1", len(previews))
+	}
+	allowed := map[string]bool{
+		"Authorization":   true,
+		"X-Device-Mid":    true,
+		"Accept-Encoding": true, // transport-level, not the header map
+	}
+	for k, vs := range previews[0].Header {
+		if !allowed[k] {
+			t.Errorf("preview sent %s: %q — the reference client carries only Authorization + X-Device-Mid", k, vs)
+		}
+	}
+	if got := previews[0].Header.Get("Authorization"); got != "Bearer jwt.test" {
+		t.Errorf("Authorization = %q, want the account's JWT", got)
+	}
+	if got := previews[0].Header.Get("X-Device-Mid"); got != "mid-test" {
+		t.Errorf("X-Device-Mid = %q, want the account's device id", got)
+	}
+	if _, ok := previews[0].Header["User-Agent"]; ok {
+		t.Errorf("User-Agent = %q — no UA may ride the preview, not even Go's default", previews[0].Header.Get("User-Agent"))
+	}
+}
+
+// TestClaimFamilyIdentifiesAs4_0_0 — the claim family's on-the-wire version
+// is the reference client's current DEFAULT_APP_VERSION (zcode-api
+// src/config/loader.ts). Literal "4.0.0" everywhere on purpose: the constant
+// these values ride on is the thing being pinned.
+func TestClaimFamilyIdentifiesAs4_0_0(t *testing.T) {
+	c, stub := newStub(t, func(path string, body map[string]any) (int, string) {
+		switch {
+		case strings.HasSuffix(path, "/billing/preview"):
+			return 200, previewBody("plan-v4")
+		case strings.HasSuffix(path, "/marketing/touch"):
+			return 200, `{"code":0,"data":{"deliveries":[]}}`
+		case strings.HasSuffix(path, balancePath):
+			return 200, `{"code":0,"data":{"plans":[]}}`
+		case strings.HasSuffix(path, "/billing/claim"):
+			return 200, `{"code":0,"data":{"plan":{"plan_id":"plan-v4"}}}`
+		}
+		return 0, ""
+	})
+
+	if _, problems := c.ClaimOfferedPlans(context.Background(), "jwt.test", "mid-test"); problems != "" {
+		t.Fatalf("problems = %q", problems)
+	}
+
+	previews := stub.callsTo("/billing/preview")
+	if len(previews) != 1 {
+		t.Fatalf("preview called %d times, want 1", len(previews))
+	}
+	if got := previews[0].Query["app_version"]; got != "4.0.0" {
+		t.Errorf("preview app_version = %q, want 4.0.0", got)
+	}
+	marketing := stub.callsTo("/marketing/touch")
+	if len(marketing) != 1 {
+		t.Fatalf("marketing/touch called %d times, want 1", len(marketing))
+	}
+	if got := marketing[0].Header.Get("X-ZCode-App-Version"); got != "4.0.0" {
+		t.Errorf("marketing X-ZCode-App-Version = %q, want 4.0.0", got)
+	}
+	claims := stub.callsTo("/billing/claim")
+	if len(claims) != 1 {
+		t.Fatalf("claim POSTed %d times, want 1", len(claims))
+	}
+	if got := claims[0].Header.Get("X-ZCode-App-Version"); got != "4.0.0" {
+		t.Errorf("claim X-ZCode-App-Version = %q, want 4.0.0", got)
+	}
+}
+
+// TestClaimPassReportsEachFacesOutcome — the no-offer line's raw material:
+// each face's state must surface separately, or a dead banner is silently
+// identical to an empty campaign again.
+func TestClaimPassReportsEachFacesOutcome(t *testing.T) {
+	t.Run("banner throttled", func(t *testing.T) {
+		c, _ := newStub(t, func(path string, _ map[string]any) (int, string) {
+			switch {
+			case strings.HasSuffix(path, "/billing/preview"):
+				return 200, `{"code":0}`
+			case strings.HasSuffix(path, "/marketing/touch"):
+				return 429, `{"code":429,"msg":"too many"}`
+			}
+			return 0, ""
+		})
+
+		rep := c.ClaimPass(context.Background(), "jwt.test", "mid-test")
+
+		if rep.Offered {
+			t.Fatal("no face offered a plan, want Offered=false")
+		}
+		if rep.Preview != "ok-empty" {
+			t.Errorf("Preview = %q, want ok-empty", rep.Preview)
+		}
+		if rep.Banner != "HTTP 429" {
+			t.Errorf("Banner = %q, want HTTP 429 — a throttled banner is not an empty one", rep.Banner)
+		}
+	})
+
+	t.Run("preview throttled", func(t *testing.T) {
+		c, _ := newStub(t, func(path string, _ map[string]any) (int, string) {
+			switch {
+			case strings.HasSuffix(path, "/billing/preview"):
+				return 429, `{"code":429,"msg":"too many"}`
+			case strings.HasSuffix(path, "/marketing/touch"):
+				return 200, `{"code":0,"data":{"deliveries":[]}}`
+			}
+			return 0, ""
+		})
+
+		rep := c.ClaimPass(context.Background(), "jwt.test", "mid-test")
+
+		if rep.Offered {
+			t.Fatal("no face offered a plan, want Offered=false")
+		}
+		if rep.Preview != "HTTP 429 code 429" {
+			t.Errorf("Preview = %q, want the status and the body code", rep.Preview)
+		}
+		if rep.Banner != "ok-empty" {
+			t.Errorf("Banner = %q, want ok-empty", rep.Banner)
+		}
+	})
+}
+
 // TestAllOwnedStillHolds — the pure owned case must still hold: that is the
 // waste the horizon exists to remove.
 func TestAllOwnedStillHolds(t *testing.T) {

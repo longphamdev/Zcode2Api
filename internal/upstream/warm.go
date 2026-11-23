@@ -97,6 +97,22 @@ func (c *Client) ClaimOfferedPlans(ctx context.Context, jwt, mid string) (string
 	return claimed, problems
 }
 
+// ClaimPassReport is one claim pass over both offer faces plus the claim
+// walk. Offered reports whether either face offered a plan this pass — the
+// distinction the tick needs between "offered but unfinished" (worth a line
+// every pass) and "nothing offered" (worth one diagnostic line per day).
+// Preview and Banner carry each face's outcome for that line: "offered",
+// "ok-empty", or a failure descriptor ("HTTP 429", "code 3001", the
+// transport error).
+type ClaimPassReport struct {
+	Claimed  string
+	Problems string
+	Hold     int64
+	Offered  bool
+	Preview  string
+	Banner   string
+}
+
 // ClaimOfferedPlansWithHold is ClaimOfferedPlans plus the hold horizon: the
 // latest ends_at among the plans this account now owns. A campaign that has
 // been won does not need polling — the reference client holds until the plan
@@ -104,6 +120,14 @@ func (c *Client) ClaimOfferedPlans(ctx context.Context, jwt, mid string) (string
 // requests every tick for the whole campaign. Zero means "no horizon known,
 // keep the normal cadence".
 func (c *Client) ClaimOfferedPlansWithHold(ctx context.Context, jwt, mid string) (string, string, int64) {
+	rep := c.ClaimPass(ctx, jwt, mid)
+	return rep.Claimed, rep.Problems, rep.Hold
+}
+
+// ClaimPass runs the offer-walk and returns the structured report the claim
+// tick needs: per-face outcomes in Preview/Banner so a no-offer pass can be
+// told apart from a face failure.
+func (c *Client) ClaimPass(ctx context.Context, jwt, mid string) ClaimPassReport {
 	base := config.OriginBaseURL + "/api/v1/zcode-plan"
 	// The preview is one face and the banner is the other. A preview that fails
 	// must NOT end the walk: the reference client degrades a 404 to an empty
@@ -111,8 +135,9 @@ func (c *Client) ClaimOfferedPlansWithHold(ctx context.Context, jwt, mid string)
 	// to be banner-only exactly when the preview is dark (pre-launch, or a
 	// parameter error). Only when BOTH faces come back empty is there nothing
 	// to do.
+	rep := ClaimPassReport{Preview: "ok-empty"}
 	previewProblem := ""
-	status, raw, err := c.getJSON(ctx, http.MethodGet, base+"/billing/preview?app_version="+config.BillingClientVersion+"&platform="+config.ClientPlatform, jwt, mid, nil, nil)
+	status, raw, err := c.getJSON(ctx, http.MethodGet, base+"/billing/preview?app_version="+config.BillingClientVersion+"&platform="+config.ClientPlatform, mid, nil, previewHeaders(jwt, mid))
 	var pw struct {
 		Code int `json:"code"`
 		Data struct {
@@ -127,10 +152,19 @@ func (c *Client) ClaimOfferedPlansWithHold(ctx context.Context, jwt, mid string)
 	switch {
 	case err != nil:
 		previewProblem = "preview: " + err.Error()
+		rep.Preview = err.Error()
 	case status < 200 || status >= 300:
 		previewProblem = fmt.Sprintf("preview HTTP %d: %s", status, BodySnip(raw, 120))
-	case json.Unmarshal(raw, &pw) != nil || pw.Code != 0:
+		rep.Preview = fmt.Sprintf("HTTP %d", status)
+		if code := originJSONCode(raw); code != 0 {
+			rep.Preview += fmt.Sprintf(" code %d", code)
+		}
+	case json.Unmarshal(raw, &pw) != nil:
+		previewProblem = "preview: unparseable body"
+		rep.Preview = "unparseable body"
+	case pw.Code != 0:
 		previewProblem = fmt.Sprintf("preview code %d", pw.Code)
+		rep.Preview = fmt.Sprintf("code %d", pw.Code)
 	}
 
 	// The preview is one of two faces. A campaign may be distributed only on the
@@ -145,21 +179,28 @@ func (c *Client) ClaimOfferedPlansWithHold(ctx context.Context, jwt, mid string)
 		}
 		plans = append(plans, offeredPlan{PlanID: p.PlanID, Name: p.Name, Priority: p.Priority, EndsAt: p.EndsAt})
 	}
+	if len(plans) > 0 {
+		rep.Preview = "offered"
+	}
 	seen := map[string]bool{}
 	for _, p := range plans {
 		seen[p.PlanID] = true
 	}
-	for _, p := range c.marketingPlans(ctx, jwt, mid) {
+	bannerPlans, bannerState := c.marketingPlans(ctx, jwt, mid)
+	rep.Banner = bannerState
+	for _, p := range bannerPlans {
 		if seen[p.PlanID] {
 			continue
 		}
 		seen[p.PlanID] = true
 		plans = append(plans, p)
 	}
+	rep.Offered = len(plans) > 0
 	// Neither face offered anything. If the preview was the reason, say so
 	// rather than reporting a clean "nothing offered".
-	if len(plans) == 0 && previewProblem != "" {
-		return "", previewProblem, 0
+	if len(plans) == 0 {
+		rep.Problems = previewProblem
+		return rep
 	}
 
 	sort.SliceStable(plans, func(i, j int) bool { return plans[i].Priority > plans[j].Priority })
@@ -169,17 +210,16 @@ func (c *Client) ClaimOfferedPlansWithHold(ctx context.Context, jwt, mid string)
 			owned[id] = true
 		}
 	}
-	// holdUntil is the latest ends_at among plans the account owns when this
+	// rep.Hold is the latest ends_at among plans the account owns when this
 	// call returns. An Account that already holds a campaign plan has nothing
 	// left to poll for until that plan expires, and polling it anyway costs the
 	// Origin three requests per tick per Account for the whole window (the
 	// reference client holds until ends_at for exactly this reason).
-	var holdUntil int64
 	var claimed, problems, skipped []string
 	for _, p := range plans {
 		if owned[strings.ToLower(p.PlanID)] {
-			if p.EndsAt > holdUntil {
-				holdUntil = p.EndsAt
+			if p.EndsAt > rep.Hold {
+				rep.Hold = p.EndsAt
 			}
 			if p.Name == "" {
 				p.Name = p.PlanID
@@ -191,8 +231,8 @@ func (c *Client) ClaimOfferedPlansWithHold(ctx context.Context, jwt, mid string)
 			problems = append(problems, err.Error())
 			continue
 		}
-		if p.EndsAt > holdUntil {
-			holdUntil = p.EndsAt
+		if p.EndsAt > rep.Hold {
+			rep.Hold = p.EndsAt
 		}
 		if p.Name == "" {
 			p.Name = p.PlanID
@@ -205,12 +245,14 @@ func (c *Client) ClaimOfferedPlansWithHold(ctx context.Context, jwt, mid string)
 	// retry of a claimable plan B for up to the cap, which is the opposite of
 	// what a limited-quota campaign wants. Any problem clears the horizon.
 	if len(problems) > 0 {
-		holdUntil = 0
+		rep.Hold = 0
 	}
+	rep.Claimed = strings.Join(claimed, ", ")
+	rep.Problems = strings.Join(problems, "; ")
 	if len(claimed) == 0 && len(problems) == 0 && len(skipped) > 0 {
-		return "", "already have: " + strings.Join(skipped, ", "), holdUntil
+		rep.Problems = "already have: " + strings.Join(skipped, ", ")
 	}
-	return strings.Join(claimed, ", "), strings.Join(problems, "; "), holdUntil
+	return rep
 }
 
 // claimPlan: captcha → billing/claim; on 3007
@@ -219,20 +261,20 @@ func (c *Client) ClaimOfferedPlansWithHold(ctx context.Context, jwt, mid string)
 func (c *Client) claimPlan(ctx context.Context, base, jwt, mid, planID string) error {
 	body, _ := json.Marshal(map[string]string{"plan_id": planID})
 	for attempt := 1; attempt <= 2; attempt++ {
-		extra := http.Header{}
+		h := billingHeaders(jwt, mid, config.BillingClientVersion)
 		if c.Captcha != nil {
 			param, region, err := c.Captcha.Solve(ctx)
 			if err != nil {
 				return fmt.Errorf("claim %s mint: %w", planID, err)
 			}
 			if param != "" {
-				extra.Set("X-Aliyun-Captcha-Verify-Param", param)
+				h.Set("X-Aliyun-Captcha-Verify-Param", param)
 				if region != "" {
-					extra.Set("X-Aliyun-Captcha-Verify-Region", region)
+					h.Set("X-Aliyun-Captcha-Verify-Region", region)
 				}
 			}
 		}
-		st, raw, err := c.getJSON(ctx, http.MethodPost, base+"/billing/claim", jwt, mid, body, extra)
+		st, raw, err := c.getJSON(ctx, http.MethodPost, base+"/billing/claim", mid, body, h)
 		if err != nil {
 			return fmt.Errorf("claim %s: %w", planID, err)
 		}
@@ -268,7 +310,7 @@ func (c *Client) claimPlan(ctx context.Context, base, jwt, mid, planID string) e
 	return fmt.Errorf("claim %s: captcha rejected twice", planID)
 }
 
-func (c *Client) getJSON(ctx context.Context, method, url, jwt, mid string, body []byte, extra http.Header) (int, []byte, error) {
+func (c *Client) getJSON(ctx context.Context, method, url, mid string, body []byte, headers http.Header) (int, []byte, error) {
 	var rdr io.Reader
 	if body != nil {
 		rdr = bytes.NewReader(body)
@@ -282,13 +324,7 @@ func (c *Client) getJSON(ctx context.Context, method, url, jwt, mid string, body
 			return io.NopCloser(bytes.NewReader(body)), nil
 		}
 	}
-	h := billingHeaders(jwt, mid, config.BillingClientVersion)
-	for k, vs := range extra {
-		for _, v := range vs {
-			h.Set(k, v)
-		}
-	}
-	req.Header = h
+	req.Header = headers
 	resp, err := c.egressDo(mid, req)
 	if err != nil {
 		return 0, nil, err
