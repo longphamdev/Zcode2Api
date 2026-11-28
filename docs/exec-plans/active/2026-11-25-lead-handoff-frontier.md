@@ -97,3 +97,40 @@ Verification norm: `go vet ./... && go test -count=1 ./... && go build
   (zh-CN, seq=0) — a campaign may be banner-only. 1003 already-claimed = success.
 - No heartbeats currently active (one-shot 11-23 window check ran and expired).
 - No push, no `gh` ops without Human.
+
+## Addendum 2026-11-28 — upstream divergence + handoff #2
+
+**Upstream (`D3-vin/Zcode2Api`) fetched 11-28: 12 new commits since merge-base
+`b2bbe39`.** Merge would conflict 5 files (`config.go`, `dashboard.go`,
+`forward.go`, `scheduler.go`, `warm.go`).
+
+- Fingerprint/models now ahead of ours: `ClientVersion`→4.0.0 chat fingerprint
+  (`5b910d0`, incl. `mac_ping_system.json`), `AppVersion`→1.1.1, default model
+  `GLM-5.3`→**GLM-5.4** + all aliases remapped (`1410002`).
+- `88ed39b` rewrote `ClaimOfferedPlans`: merges `billing/preview` +
+  `marketing/touch?seq=0` offers (`claimOffer{id,name,campaign}`),
+  **`confirmTouch` per campaign_id after claim**, 3007 retry once w/ re-minted
+  captcha, "already have" path.
+- `edf55bc` (community): daily warm includes expired **+ revives `expired` when
+  billing shows a real grant** — solves our flagged gap ("expired never
+  un-set"). Non-stream empty-200 replies failover to next account. Claim-all
+  capped 4 workers + per-account pause; webui hides stale quota of expired.
+- `ce33c7c`: `CLAIM_WORKERS` / `CLAIM_PAUSE` env (default 400ms). `27a6f74`:
+  bulk-add accounts API. `913b084`: GH Actions release workflow.
+- **Upstream still sends the full billing header bundle on preview/touch/claim**
+  (`getJSON`→`billingHeaders`) — our measured 429 fix (`355a755` minimal
+  headers) is NOT upstreamed; they only throttle to compensate. Keep ours on
+  any merge.
+- **Upstream still has the direct-egress bug**: `dashboard.go` calls
+  `unbindAccount` for "direct" (= random pool line); our `ac42285` fixed it.
+- Human asked "upstream vs us who's better" 11-28 → answered: upstream leads on
+  features, we hold the 2 measured fixes. Pending Human decision: integrate
+  upstream (port their feature set, keep our minimal-headers + direct-egress)
+  or track only. Neither side has proven whether the gift campaign ended.
+
+**Tooling snag:** `gh` CLI broken in this seat — `~/.config/gh/hosts.yml` has
+tokens but `gh auth status` reports no login (likely malformed YAML under
+`users:`). Public API works for reads; gh writes need Human anyway.
+
+**Handoff:** Lead seat handed to `4da7da97-a2cb-4d39-8ec7-decac65fb8c8`
+(claude-sonnet-5-5-medium) per Human verbatim 11-28 via Supervisor III.
