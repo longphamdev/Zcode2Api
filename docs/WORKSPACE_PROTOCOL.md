@@ -20,8 +20,17 @@
 - **Package-manager boundary:** Go modules (`go.mod`/`go.sum`) for the whole repo. The only npm project is `internal/captcha/captcha_node/` (`package.json` + `package-lock.json`, deps `happy-dom`, `undici`); use `npm ci` inside that directory only. Its `node_modules/` is git-ignored but embedded into the binary via `//go:embed all:captcha_node` (`internal/captcha/embed.go`), so it must be installed before any release build.
 - **Shared resources / exclusive locks:** HTTP port `3101` (default `PORT`, also `docker-compose.yml`); runtime state in git-ignored `data/` (`data/accounts.db`, extracted `data/captcha_node`) and local seed files `.env`, `tokens.txt`, `proxy.txt` — never run two live gateway instances against the same checkout's `data/`, and never commit these files.
 
-## Seat Handoff Ordering (optional, if this repo runs SLOP seats)
-- `<predecessor Lead stops dispatch, runs slop_handoff begin with the successor agent id; the named successor is refused dispatch-flavored SLOP tools (slop_record_ruling, slop_observe, slop_handoff begin) until it runs slop_handoff ack (HANDED) — ack/list/status stay open; the daemon path never blocks, it records a detect-after FAULT; archive the predecessor only after HANDED — archiving earlier records an archive-before-ack FAULT in every shape, childless archives included>`
+## Seat Handoff Ordering (mechanical, P1-C)
+- A seat entering handoff runs `slop_handoff begin` with the named successor agent id: the record flips to `HANDING_OFF` (forward-only; per-agent seat, not per workspace). The predecessor must stop dispatch before `begin`.
+- The named successor is REFUSED dispatch-flavored SLOP tools (`slop_record_ruling`, `slop_observe` create path, `slop_handoff begin`) until it acknowledges; the refusal names the ack path. `slop_handoff ack/list` and the status surfaces stay OPEN — the successor must be able to ack. Identity is the tool-context agent id, never env.
+- Nothing on the daemon create/archive path BLOCKS on handoff state (Human-directive supremacy): `agent.create.after` records a warn-only FAULT if the registered spawn's parent is the named successor of an open same-role `HANDING_OFF` record; the spawn is NOT refused.
+- ONLY the named successor may `slop_handoff ack` (flips to `HANDED`, stamps ackBy/ackAt). Archive the predecessor only after `HANDED`; archiving with an open `HANDING_OFF` records an archive-before-ack FAULT in every shape, childless archives included (no blocking archive hook exists — detection is the honest boundary).
+
+## Resume After An Interruption (no ledger file)
+On waking after a crash, restart, or lost context, resume from persisted surfaces — never restart from zero and never keep a parallel recovery log:
+1. **Read persisted state:** `slop_workspace_status` (verdicts, signals, rulings) + the spawn registry + the active ExecPlan's Current Frontier section.
+2. **Reconcile registry vs live seats:** `list_agents`/`get_agent_status` for every registry child; a dead or wedged child keeps its dirty work in place (never `reset`/`clean`) and is re-dispatched from the last known frontier with the original brief.
+3. **Resume or re-dispatch:** an alive child continues its brief; a lost one gets a replacement spawn plus the last known frontier; record what was resumed/replaced and from which frontier in the plan's Current Frontier.
 
 ## Publication & External Effects Policy
 - **Effect ordering:** external effects and pushes/merges to shared refs (merge-wave units included) run only in a turn AFTER a tool-persisted ACCEPT from `slop_record_ruling`; a failed ruling call aborts the effect.

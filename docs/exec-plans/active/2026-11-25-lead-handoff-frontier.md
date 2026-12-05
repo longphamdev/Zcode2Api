@@ -1,5 +1,7 @@
 # Current Frontier — Lead handoff (2026-11-25)
 
+**SUPERSEDED by `2026-12-06-lead-handoff-frontier.md` (kept for history).**
+
 ## Project
 
 Zcode2Api: Go HTTP gateway (`cmd/zcode2api`, Go 1.25) that farms a pool of
