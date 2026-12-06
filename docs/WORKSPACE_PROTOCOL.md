@@ -4,15 +4,16 @@
 
 ## Strictness, Decision Boundary & Review Routing
 - **Default review bar:** single fresh read-only review.
-- **Task classes deviating from default:** fresh read-only review by a different model family than the writer for: account credential handling (`data/accounts.db`, `.env`, `tokens.txt`, JWT/device-mid plumbing); the upstream claim flow and its wire identity (`internal/upstream` preview/marketing/claim, version and header sets); the captcha solver path (`internal/captcha`, embedded `captcha_node`); deployment/packaging (`Dockerfile`, `docker-compose.yml`, `build.sh`, the arm64 cross-build). Tiny fixes -> no separate review.
+- **Task classes deviating from default:** fresh read-only review on the routed reviewer seat (a different model family than the writer whenever routing permits it) for: account credential handling (`data/accounts.db`, `.env`, `tokens.txt`, JWT/device-mid plumbing); the upstream claim flow and its wire identity (`internal/upstream` preview/marketing/claim, version and header sets); the captcha solver path (`internal/captcha`, embedded `captcha_node`); deployment/packaging (`Dockerfile`, `docker-compose.yml`, `build.sh`, the arm64 cross-build). Tiny fixes -> no separate review.
 - **Human must decide here (beyond global boundary):** any production deploy to `root@192.168.2.51` (Raspberry Pi 4, arm64: cross-build the image off-Pi, never build on the Pi, back up `data/` and tag the previous image before swapping); changing claim/warm polling cadence, egress or proxy behaviour, or the `auto_claim` setting on production; using real account tokens against the Origin outside the running app; release builds via `./build.sh`.
 
 ## Model Routing & Dispatch Defaults
-- **Supervisor:** mid-tier model, e.g. `claude-sonnet-5-5-medium` / `gpt-6-2-sol-medium` / pi — avoid flagship models.
-- **Lead (standard / complex):** `slop-devin-lead/claude-sonnet-5-5-medium` (or `slop-devin-lead/gpt-6-2-sol-medium`) / `slop-devin-lead/claude-opus-5-5-medium` (`modeId`: `bypass`)
-- **Writer:** `slop-devin-peer/swe-2-flash-medium` (`modeId`: `bypass`; 1 fresh Writer per slice; delegate heavy `exec` prototypes to a short-lived Peer)
-- **Fresh Read-Only Review:** `slop-devin-peer/gpt-6-2-sol-medium`; always a different model family than the writer of the change under review.
-- **Process Watch (optional, off by default):** `slop-pi-observer/new-api/deepseek-ai/deepseek-v4.1-flash-1017`
+- **Human routing of 2026-12-06 (qoder):** all seats run on the Pi harness over `cliproxy/qoder/*` routes only; this supersedes every earlier model-routing directive for this repo.
+- **Supervisor:** `slop-pi-supervisor/cliproxy/qoder/Fast`
+- **Lead (standard / complex):** `slop-pi-lead/cliproxy/qoder/GLM-5.4`
+- **Writer:** `slop-pi-peer/cliproxy/qoder/Fast` (1 fresh Writer per slice; delegate heavy `exec` prototypes to a short-lived Peer)
+- **Fresh Read-Only Review:** `slop-pi-peer-ro/cliproxy/qoder/Fast` — reviewer shares the writer's model per the Human mapping (peer-ro seats have no `exec`: mutation-probe style review tasks run on the Lead or a writer peer; peer-ro validates statically).
+- **Process Watch (optional, off by default):** `slop-pi-observer/cliproxy/qoder/Fast`
 - **Context Handoff Target:** hand off Lead/Supervisor near `~200k` tokens (or every 2–3 slices) to prevent expensive cold-cache rebuilds after idle gaps.
 
 ## Validation & Environment Exclusivity
