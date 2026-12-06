@@ -45,7 +45,7 @@ func TestChatHeaders_400Fingerprint(t *testing.T) {
 	if v, ok := h["Connection"]; ok {
 		t.Errorf("Connection header present (%q): 4.0.0 chat keeps the connection alive", v)
 	}
-	if got, want := h["X-Client-Timezone"], "Europe/Berlin"; got != want {
+	if got, want := h["X-Client-Timezone"], "Europe/Bucharest"; got != want {
 		t.Errorf("X-Client-Timezone = %q, want %q", got, want)
 	}
 }

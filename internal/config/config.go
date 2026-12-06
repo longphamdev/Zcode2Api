@@ -29,7 +29,7 @@ var (
 	// 23mac.har (Darwin x64) — billing + chat identity.
 	ClientPlatform   = "darwin-x64"
 	ClientOSCategory = "macos"
-	ClientTimezone   = "Europe/Berlin"
+	ClientTimezone   = "Europe/Bucharest"
 	BillingOSVersion = "Darwin Kernel Version 21.6.0: Mon Jun 24 00:56:10 PDT 2024; root:xnu-8020.240.18.709.2~1/RELEASE_X86_64"
 	ChatOSVersion    = "21.6.0"
 	ChatUASuffix     = " ai-sdk/provider-utils/4.0.27 runtime/node.js/24"
