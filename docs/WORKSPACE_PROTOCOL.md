@@ -8,9 +8,9 @@
 - **Human must decide here (beyond global boundary):** any production deploy to `root@192.168.2.51` (Raspberry Pi 4, arm64: cross-build the image off-Pi, never build on the Pi, back up `data/` and tag the previous image before swapping); changing claim/warm polling cadence, egress or proxy behaviour, or the `auto_claim` setting on production; using real account tokens against the Origin outside the running app; release builds via `./build.sh`.
 
 ## Model Routing & Dispatch Defaults
-- **Human routing of 2026-12-06 (qoder):** all seats run on the Pi harness over `cliproxy/qoder/*` routes only; this supersedes every earlier model-routing directive for this repo.
+- **Human routing of 2026-12-06:** all seats run on the Pi harness. Lead uses `cliproxy/devin/gpt-6-2-sol`; all other seats use `cliproxy/qoder/Fast`. This supersedes earlier model-routing directives for this repo.
 - **Supervisor:** `slop-pi-supervisor/cliproxy/qoder/Fast`
-- **Lead (standard / complex):** `slop-pi-lead/cliproxy/qoder/GLM-5.4`
+- **Lead (standard / complex):** `slop-pi-lead/cliproxy/devin/gpt-6-2-sol`
 - **Writer:** `slop-pi-peer/cliproxy/qoder/Fast` (1 fresh Writer per slice; delegate heavy `exec` prototypes to a short-lived Peer)
 - **Fresh Read-Only Review:** `slop-pi-peer-ro/cliproxy/qoder/Fast` — reviewer shares the writer's model per the Human mapping (peer-ro seats have no `exec`: mutation-probe style review tasks run on the Lead or a writer peer; peer-ro validates statically).
 - **Process Watch (optional, off by default):** `slop-pi-observer/cliproxy/qoder/Fast`
