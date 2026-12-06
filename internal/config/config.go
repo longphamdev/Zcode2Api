@@ -18,18 +18,18 @@ var (
 	AccountsDBPath = "data/accounts.db"
 	KeysFilePath   = env("ZCODE_KEYS", "tokens.txt")
 	OriginBaseURL  = "https://zcode.z.ai"
-	ClientVersion  = "3.16.3" // messages fingerprint (verified 200)
+	ClientVersion  = "4.0.0"
 	// BillingClientVersion — the billing family (balance/preview/claim +
 	// activation events) identifies as the current desktop; the platform
 	// gates plan offers by client version (empirically proven split).
 	// 4.0.0 is the reference client's current identity
 	// (zcode-api src/config/loader.ts DEFAULT_APP_VERSION).
 	BillingClientVersion = "4.0.0"
-	DefaultModelID       = "GLM-5.3"
-	// 23mac.har (ZCode 3.16.3 Darwin x64) — billing + chat identity.
+	DefaultModelID       = "GLM-5.4"
+	// 23mac.har (Darwin x64) — billing + chat identity.
 	ClientPlatform   = "darwin-x64"
 	ClientOSCategory = "macos"
-	ClientTimezone   = "Europe/Bucharest"
+	ClientTimezone   = "Europe/Berlin"
 	BillingOSVersion = "Darwin Kernel Version 21.6.0: Mon Jun 24 00:56:10 PDT 2024; root:xnu-8020.240.18.709.2~1/RELEASE_X86_64"
 	ChatOSVersion    = "21.6.0"
 	ChatUASuffix     = " ai-sdk/provider-utils/4.0.27 runtime/node.js/24"
